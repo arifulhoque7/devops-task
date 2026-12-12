@@ -1,0 +1,64 @@
+# Reusable deploy: roll an image out to one environment's EC2 instance over
+# SSM Run Command, smoke test it from outside, roll back if it is unhealthy.
+name: Deploy
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        type: string
+        required: true
+      image:
+        type: string
+        required: true
+      version:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  deploy:
+    name: ${{ inputs.environment }}
+    runs-on: ubuntu-24.04
+    environment:
+      name: ${{ inputs.environment }}
+      url: ${{ vars.APP_URL }}
+    concurrency:
+      group: deploy-${{ inputs.environment }}
+      cancel-in-progress: false
+    env:
+      IMAGE: ${{ inputs.image }}
+      VERSION: ${{ inputs.version }}
+      INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
+      APP_URL: ${{ vars.APP_URL }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Short-lived credentials through GitHub OIDC; the role trusts only this
+      # repository's jobs running in this GitHub environment.
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Deploy over SSM (on-host smoke test and rollback)
+        run: .github/scripts/ssm-run.sh "/usr/local/bin/deploy.sh $IMAGE"
+
+      - name: External smoke test
+        id: smoke
+        run: |
+          for i in $(seq 1 10); do
+            if curl -fsS -m 5 "$APP_URL/health" && curl -fsS -m 5 "$APP_URL/" | jq -e --arg v "$VERSION" '.version == $v'; then
+              echo "smoke test passed on attempt $i"; exit 0
+            fi
+            sleep 6
+          done
+          echo "::error::$APP_URL is not serving version $VERSION"
+          exit 1
+
+      - name: Roll back to the previous image
+        if: failure() && steps.smoke.conclusion == 'failure'
+        run: .github/scripts/ssm-run.sh "/usr/local/bin/deploy.sh --rollback"
