@@ -1,0 +1,39 @@
+# scripts/deploy.sh exercised locally on 2026-12-12 against a local registry
+# (docker:29-cli container, Docker socket mounted, HOST_PORT=18090).
+# 9.9.9-broken is the app image with its entrypoint replaced so it exits at start.
+
+### 1) first deploy 1.0.0
+2026-12-12T05:21:45Z deploy: pulling localhost:5000/devops-task:1.0.0
+2026-12-12T05:21:46Z deploy: switching <none> -> localhost:5000/devops-task:1.0.0
+2026-12-12T05:21:46Z deploy: smoke test passed on attempt 1
+2026-12-12T05:21:46Z deploy: deployed localhost:5000/devops-task:1.0.0
+exit=0
+### 2) upgrade to 1.0.1
+2026-12-12T05:21:46Z deploy: pulling localhost:5000/devops-task:1.0.1
+2026-12-12T05:21:47Z deploy: switching localhost:5000/devops-task:1.0.0 -> localhost:5000/devops-task:1.0.1
+2026-12-12T05:21:48Z deploy: smoke test passed on attempt 1
+2026-12-12T05:21:48Z deploy: deployed localhost:5000/devops-task:1.0.1
+exit=0
+{"message":"Hello from DevOps Task!","status":"running","version":"1.0.1"}
+
+### 3) broken image: smoke test fails, automatic rollback
+2026-12-12T05:21:48Z deploy: pulling localhost:5000/devops-task:9.9.9-broken
+2026-12-12T05:21:49Z deploy: switching localhost:5000/devops-task:1.0.1 -> localhost:5000/devops-task:9.9.9-broken
+2026-12-12T05:21:59Z deploy: smoke test failed after 5 attempts
+2026-12-12T05:21:59Z deploy: new container logs (last 20 lines):
+2026-12-12T05:21:59Z deploy: rolling back to localhost:5000/devops-task:1.0.1
+2026-12-12T05:22:00Z deploy: smoke test passed on attempt 1
+2026-12-12T05:22:00Z deploy: rolled back to localhost:5000/devops-task:1.0.1
+exit=1
+{"message":"Hello from DevOps Task!","status":"running","version":"1.0.1"}
+
+### 4) argument that is not an image reference
+2026-12-12T05:22:00Z deploy: invalid image reference: evil;rm -rf /
+exit=3
+
+### 5) manual rollback
+2026-12-12T05:22:00Z deploy: manual rollback localhost:5000/devops-task:1.0.1 -> localhost:5000/devops-task:1.0.0
+2026-12-12T05:22:00Z deploy: smoke test passed on attempt 1
+2026-12-12T05:22:00Z deploy: rolled back to localhost:5000/devops-task:1.0.0
+exit=0
+{"message":"Hello from DevOps Task!","status":"running","version":"1.0.0"}
