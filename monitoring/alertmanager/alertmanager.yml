@@ -1,0 +1,26 @@
+global:
+  resolve_timeout: 5m
+
+route:
+  receiver: discord
+  group_by: [alertname, severity]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  routes:
+    # Critical alerts repeat more often until someone acts on them.
+    - matchers: [severity="critical"]
+      receiver: discord
+      repeat_interval: 1h
+
+inhibit_rules:
+  # If the instance is down, the error-rate and latency alerts add nothing.
+  - source_matchers: [alertname="AppInstanceDown"]
+    target_matchers: [alertname=~"AppHighErrorRate|AppHighLatencyP95"]
+
+receivers:
+  - name: discord
+    discord_configs:
+      # Mounted from the DISCORD_WEBHOOK_URL env var as a Compose secret, never committed.
+      - webhook_url_file: /run/secrets/discord_webhook_url
+        send_resolved: true

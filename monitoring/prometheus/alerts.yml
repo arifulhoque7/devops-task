@@ -1,0 +1,79 @@
+# Thresholds and "for" durations are explained in README.md > Observability > Alerts.
+groups:
+  - name: app
+    rules:
+      - alert: AppInstanceDown
+        expr: up{job="app"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "App instance {{ $labels.instance }} is down"
+          description: "Prometheus has not been able to scrape {{ $labels.instance }} for 1 minute."
+
+      - alert: AppHighErrorRate
+        # The traffic guard stops a single failed request at 3 a.m. from paging anyone.
+        expr: |
+          (
+            sum(rate(http_request_errors_total{job="app"}[5m]))
+            /
+            sum(rate(http_requests_total{job="app"}[5m]))
+          ) > 0.05
+          and
+          sum(rate(http_requests_total{job="app"}[5m])) > 0.1
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "App 5xx error ratio is {{ $value | humanizePercentage }}"
+          description: "More than 5% of requests have failed with a 5xx status for 5 minutes."
+
+      - alert: AppHighLatencyP95
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{job="app", route!="/metrics"}[5m]))) > 0.5
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "App p95 latency is {{ $value | humanizeDuration }}"
+          description: "95th percentile latency has been above 500ms for 10 minutes."
+
+  - name: host
+    rules:
+      - alert: HostDiskUsageHigh
+        expr: |
+          (
+            1 - node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs"}
+              / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs"}
+          ) > 0.80
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Disk {{ $labels.mountpoint }} is {{ $value | humanizePercentage }} full"
+          description: "Filesystem {{ $labels.mountpoint }} on {{ $labels.instance }} has been above 80% for 15 minutes."
+
+      - alert: HostHighCpuUsage
+        expr: 1 - avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[5m])) > 0.90
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Host CPU usage is {{ $value | humanizePercentage }}"
+          description: "CPU has been above 90% on {{ $labels.instance }} for 15 minutes."
+
+  - name: containers
+    rules:
+      - alert: ContainerMemoryNearLimit
+        # container_spec_memory_limit_bytes is 0 for containers without a limit, so filter those out.
+        expr: |
+          (
+            container_memory_working_set_bytes{name!=""}
+            / (container_spec_memory_limit_bytes{name!=""} > 0)
+          ) > 0.90
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Container {{ $labels.name }} is at {{ $value | humanizePercentage }} of its memory limit"
+          description: "Working set memory has been above 90% of the limit for 5 minutes; an OOM kill is likely next."

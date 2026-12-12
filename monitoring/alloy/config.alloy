@@ -1,0 +1,72 @@
+// Grafana Alloy: discover every container through the Docker API, tail its
+// logs, parse the app's JSON logs and ship everything to Loki.
+
+discovery.docker "containers" {
+  host = "unix:///var/run/docker.sock"
+}
+
+// Labels are indexed by Loki, so only bounded values become labels:
+//   service  - compose service name (about 8 values)
+//   project  - compose project name
+//   level    - log level, app only (4 values), set in loki.process below
+// High-cardinality fields (path, status, duration) stay in the log line or in
+// structured metadata, where they are still filterable at query time.
+discovery.relabel "containers" {
+  targets = []
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "service"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_project"]
+    target_label  = "project"
+  }
+}
+
+loki.source.docker "containers" {
+  host          = "unix:///var/run/docker.sock"
+  targets       = discovery.docker.containers.targets
+  relabel_rules = discovery.relabel.containers.rules
+  forward_to    = [loki.process.app.receiver]
+}
+
+loki.process "app" {
+  stage.match {
+    selector = "{service=\"app\"}"
+
+    stage.json {
+      expressions = {
+        level  = "",
+        path   = "",
+        status = "",
+      }
+    }
+
+    // slog writes INFO/WARN/ERROR; lower-case keeps the label consistent with other services.
+    stage.template {
+      source   = "level"
+      template = "{{ ToLower .Value }}"
+    }
+
+    stage.labels {
+      values = { level = "" }
+    }
+
+    stage.structured_metadata {
+      values = {
+        path   = "",
+        status = "",
+      }
+    }
+  }
+
+  forward_to = [loki.write.local.receiver]
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}
