@@ -1,0 +1,12 @@
+# k3d cluster create --config k8s/k3d-cluster.yaml
+# One server and two agents; Traefik on host port 8081 for the Ingress.
+apiVersion: k3d.io/v1alpha5
+kind: Simple
+metadata:
+  name: devops-task
+servers: 1
+agents: 2
+ports:
+  - port: 8081:80
+    nodeFilters:
+      - loadbalancer

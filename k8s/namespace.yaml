@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: devops-task
+  labels:
+    # The API server rejects any pod in this namespace that breaks the
+    # "restricted" Pod Security Standard (root, privilege escalation, etc.).
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted
