@@ -1,4 +1,8 @@
-# Local stack: docker compose up -d  ->  app on http://localhost:8080
+# Local stack.
+#   docker compose up -d                          app only, on http://localhost:8080
+#   docker compose --profile monitoring up -d     app + Prometheus, Alertmanager, Loki,
+#                                                 Alloy, Node Exporter, cAdvisor, Grafana
+# Settings and credentials come from .env (copy .env.example; .env is git-ignored).
 name: devops-task
 
 x-logging: &logging
@@ -37,3 +41,178 @@ services:
         limits: { cpus: "0.50", memory: 128M }
         reservations: { cpus: "0.10", memory: 32M }
     logging: *logging
+    networks: [default, monitoring]
+
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    profiles: [monitoring]
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+      - --storage.tsdb.retention.size=2GB
+    volumes:
+      - ./monitoring/prometheus:/etc/prometheus:ro
+      - prometheus-data:/prometheus
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:9090/-/ready"]
+      interval: 15s
+      retries: 5
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 1G }
+    logging: *logging
+    networks: [monitoring]
+
+  alertmanager:
+    image: prom/alertmanager:v0.35.1
+    profiles: [monitoring]
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+    volumes:
+      - ./monitoring/alertmanager:/etc/alertmanager:ro
+      - alertmanager-data:/alertmanager
+    secrets:
+      - discord_webhook_url
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits: { cpus: "0.25", memory: 128M }
+    logging: *logging
+    # default network only for outbound HTTPS to Discord; no ports are published.
+    networks: [default, monitoring]
+
+  loki:
+    image: grafana/loki:3.7.11
+    profiles: [monitoring]
+    command: ["-config.file=/etc/loki/loki.yml"]
+    volumes:
+      - ./monitoring/loki/loki.yml:/etc/loki/loki.yml:ro
+      - loki-data:/loki
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 512M }
+    logging: *logging
+    networks: [monitoring]
+
+  alloy:
+    image: grafana/alloy:v1.22.1
+    profiles: [monitoring]
+    command:
+      - run
+      - --storage.path=/var/lib/alloy/data
+      - /etc/alloy/config.alloy
+    volumes:
+      - ./monitoring/alloy/config.alloy:/etc/alloy/config.alloy:ro
+      # Read-only Docker API access for container discovery and log tailing.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - alloy-data:/var/lib/alloy/data
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 256M }
+    logging: *logging
+    networks: [monitoring]
+
+  node-exporter:
+    image: prom/node-exporter:v1.13.1
+    profiles: [monitoring]
+    command:
+      - --path.procfs=/host/proc
+      - --path.sysfs=/host/sys
+      - --path.rootfs=/host/root
+      - --collector.filesystem.mount-points-exclude=^/(dev|proc|sys|run|var/lib/docker/.+)($|/)
+    # Host PID namespace so process and network stats are the host's, not the container's.
+    pid: host
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      # rslave mount propagation is left out because Docker Desktop rejects it on "/".
+      - /:/host/root:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits: { cpus: "0.25", memory: 64M }
+    logging: *logging
+    networks: [monitoring]
+
+  cadvisor:
+    image: ghcr.io/google/cadvisor:v0.61.1
+    profiles: [monitoring]
+    command:
+      - --docker_only=true
+      - --housekeeping_interval=15s
+      # Keep only the compose service label: every other container label
+      # would become a Prometheus label and inflate series count.
+      - --store_container_labels=false
+      - --whitelisted_container_labels=com.docker.compose.service,com.docker.compose.project
+      - --disable_metrics=advtcp,cpu_topology,cpuset,hugetlb,memory_numa,process,referenced_memory,resctrl,sched,tcp,udp,percpu
+    volumes:
+      - /:/rootfs:ro
+      # Only the two runtime sockets, not all of /var/run: they are all cAdvisor needs
+      # from there (Docker for container names and labels, containerd for the
+      # container list), and Docker Desktop does not expose them under /var/run.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /run/containerd/containerd.sock:/run/containerd/containerd.sock:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+      - /dev/disk/:/dev/disk:ro
+    devices:
+      - /dev/kmsg
+    privileged: true
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 256M }
+    logging: *logging
+    networks: [monitoring]
+
+  grafana:
+    image: grafana/grafana:13.3.3
+    profiles: [monitoring]
+    # The only monitoring port on the host, and only on loopback.
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:?set GRAFANA_ADMIN_USER in .env}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in .env}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/application.json
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/api/health"]
+      interval: 15s
+      retries: 5
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 768M }
+    logging: *logging
+    networks: [default, monitoring]
+
+networks:
+  default: {}
+  # internal: no route to the outside world and nothing published from it.
+  monitoring:
+    internal: true
+
+volumes:
+  prometheus-data:
+  alertmanager-data:
+  loki-data:
+  alloy-data:
+  grafana-data:
+
+secrets:
+  discord_webhook_url:
+    environment: DISCORD_WEBHOOK_URL
