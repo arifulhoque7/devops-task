@@ -1,0 +1,21 @@
+# Local settings and secrets: committed only as *.example
+.env
+k8s/secret.env
+
+# Terraform working files and state (state lives in S3)
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+
+# Build and test output
+app/coverage.out
+app/server
+rendered.yaml
+
+# Health script output
+health_log.txt
+health_log.txt.*
+
+.DS_Store
