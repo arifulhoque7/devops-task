@@ -1,0 +1,25 @@
+#!/bin/bash
+# Rendered by Terraform templatefile(); runs once as root on first boot.
+# Output goes to /var/log/user-data.log for troubleshooting through SSM.
+set -euo pipefail
+exec > >(tee -a /var/log/user-data.log) 2>&1
+
+dnf install -y docker
+systemctl enable --now docker
+
+cat > /etc/devops-task.env <<'ENVFILE'
+APP_ENV=${environment}
+LOG_LEVEL=${log_level}
+AWS_REGION=${aws_region}
+AWSLOGS_GROUP=${log_group}
+HOST_PORT=80
+ENVFILE
+chmod 0644 /etc/devops-task.env
+
+# Same script the CD pipeline calls over SSM: scripts/deploy.sh in the repo.
+cat > /usr/local/bin/deploy.sh <<'DEPLOYSCRIPT'
+${deploy_script}
+DEPLOYSCRIPT
+chmod 0755 /usr/local/bin/deploy.sh
+
+/usr/local/bin/deploy.sh '${app_image}'
