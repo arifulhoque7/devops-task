@@ -174,7 +174,7 @@ services:
     networks: [monitoring]
 
   grafana:
-    image: grafana/grafana:13.3.3
+    image: grafana/grafana:13.4.0
     profiles: [monitoring]
     # The only monitoring port on the host, and only on loopback.
     ports:
