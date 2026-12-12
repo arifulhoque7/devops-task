@@ -1,0 +1,6 @@
+# Allow-list: only the Go sources reach the build context.
+*
+!app/go.mod
+!app/go.sum
+!app/*.go
+app/*_test.go
