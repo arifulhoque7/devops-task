@@ -1,0 +1,3 @@
+# Alternative to the systemd timer: /etc/cron.d/system_health
+# flock -n skips a run if the previous one is still going.
+*/5 * * * * root flock -n /run/system_health.lock /usr/local/bin/system_health.sh --json --log-file /var/log/system_health/health_log.txt >/dev/null

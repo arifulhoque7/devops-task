@@ -1,0 +1,19 @@
+[Unit]
+Description=Host health check (CPU, memory, disk, load)
+Documentation=https://github.com/arifulhoque7/devops-task#10-linux-health-script
+
+[Service]
+Type=oneshot
+# Exit 1 (warning) and 2 (critical) are results, not failures of the unit.
+SuccessExitStatus=1 2
+Environment=HEALTH_LOG_FILE=/var/log/system_health/health_log.txt
+# Optional: put HEALTH_WEBHOOK_URL=... in this root-only file (chmod 600).
+EnvironmentFile=-/etc/system_health.env
+ExecStart=/usr/local/bin/system_health.sh --json
+# Least privilege: reads /proc and df, writes only its log directory.
+DynamicUser=yes
+LogsDirectory=system_health
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+NoNewPrivileges=yes
