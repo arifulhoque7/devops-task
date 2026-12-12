@@ -84,6 +84,7 @@ golangci-lint run ./app/...                        # Go lint (v2)
 hadolint Dockerfile
 shellcheck scripts/*.sh k8s/*.sh .github/scripts/*.sh
 terraform fmt -check -recursive terraform
+terraform -chdir=terraform init -backend=false && terraform -chdir=terraform test
 ```
 
 Without Go installed: `docker run --rm -v "$PWD/app:/src" -w /src golang:1.27.5-alpine go test -cover ./...`
@@ -93,6 +94,8 @@ Without Go installed: `docker run --rm -v "$PWD/app:/src" -w /src golang:1.27.5-
 ## 2. Requirements checklist
 
 Each requirement of the brief, where it is implemented and how it was verified.
+
+> **AWS parts not applied.** I could not create an AWS account during the assessment window: sign-up needs a payment card enabled for international transactions, which I did not have. The Terraform code and the EC2 deploy path are therefore complete, validated and tested offline, but no real `terraform apply` or EC2 deploy run exists. What was verified instead: `terraform validate` and a Trivy IaC scan of both stacks, `terraform test` planning **both environments** against a mocked AWS provider with security assertions ([`terraform/tests/`](terraform/tests/environments.tftest.hcl), output in [`docs/evidence/terraform-test.txt`](docs/evidence/terraform-test.txt)), the rendered user data, the deploy and rollback script against a real Docker engine, and the real CD pipeline building, scanning, signing and publishing the image. With an account, [section 7](#7-infrastructure-as-code-terraform) produces the plan and apply evidence with no code changes.
 
 | Requirement | Implementation | Verified by |
 |---|---|---|
@@ -116,15 +119,16 @@ Each requirement of the brief, where it is implemented and how it was verified.
 | main: multi-arch amd64 + arm64 with layer cache | [`cd.yml`](.github/workflows/cd.yml), GitHub Actions cache (`type=gha`) | |
 | Tags: commit SHA and semantic version, not `latest` | `1.0.<run>` and `sha-<commit>`, `latest=false` | |
 | Push to a registry | GHCR with the built-in `GITHUB_TOKEN` | |
-| Deploy to EC2 via SSM, smoke test `/health`, auto rollback | [`deploy.yml`](.github/workflows/deploy.yml) + [`scripts/deploy.sh`](scripts/deploy.sh) | local run: [`docs/evidence/deploy-rollback-local.txt`](docs/evidence/deploy-rollback-local.txt) |
+| Deploy to EC2 via SSM, smoke test `/health`, auto rollback | [`deploy.yml`](.github/workflows/deploy.yml) + [`scripts/deploy.sh`](scripts/deploy.sh) | local run: [`docs/evidence/deploy-rollback-local.txt`](docs/evidence/deploy-rollback-local.txt); not run on AWS (no account) |
 | No hardcoded secrets, documented | OIDC to AWS, no stored secrets at all ([section 6.4](#64-secrets-and-variables)) | |
 | **Step 3: Terraform** | | |
-| EC2 in a VPC, SG with only required ports | default VPC, inbound 80 only, no SSH | `terraform validate`, Trivy IaC scan |
-| IAM instance profile, least privilege, no static keys | SSM core + write to one log group | [`terraform/iam.tf`](terraform/iam.tf) |
+| EC2 in a VPC, SG with only required ports | default VPC, inbound 80 only, no SSH | `terraform validate`, Trivy IaC scan, `terraform test` (fails if port 22 is opened) |
+| IAM instance profile, least privilege, no static keys | SSM core + write to one log group | `terraform test` asserts the instance role's actions and the deploy role's trust per environment |
 | User data installs Docker and runs the app | [`terraform/user_data.sh.tftpl`](terraform/user_data.sh.tftpl) | rendered and `bash -n` checked |
-| Logs to CloudWatch with retention | Docker `awslogs` driver, `retention_in_days` per env | |
+| Logs to CloudWatch with retention | Docker `awslogs` driver, `retention_in_days` per env | `terraform test`: 7 days staging, 30 days production |
 | Remote state in S3 with locking | S3 backend, `use_lockfile = true` (native S3 locking) | |
-| Same code for staging and production | `envs/*.tfvars` + `envs/*.s3.tfbackend` | |
+| Same code for staging and production | `envs/*.tfvars` + `envs/*.s3.tfbackend` | `terraform test` plans both environments |
+| Plan output and apply evidence | not produced: no AWS account (see the note above) | offline tests instead |
 | **Step 4: Kubernetes** | | |
 | Deployment, 2+ replicas, rolling update, probes on `/health` | [`k8s/deployment.yaml`](k8s/deployment.yaml) | |
 | Requests and limits | 50m/32Mi requests, 250m/128Mi limits | |
@@ -329,7 +333,7 @@ The deploy jobs are switched on by the repository variable `DEPLOY_ENABLED=true`
 
 - Rollback logic exercised locally against a local registry with a deliberately broken image: [`docs/evidence/deploy-rollback-local.txt`](docs/evidence/deploy-rollback-local.txt) (upgrade, failed deploy with automatic rollback, rejection of a non-image argument, manual rollback).
 - Alertmanager routing: the exact Discord payload sent when `AppHighErrorRate` fired: [`docs/evidence/alertmanager-discord-payload.txt`](docs/evidence/alertmanager-discord-payload.txt).
-- GitHub Actions runs (CI on pull requests, CD with the EC2 deploy): `docs/evidence/cd-run-*.png` (added after the AWS run).
+- GitHub Actions: [CI run on PR #8](https://github.com/arifulhoque7/devops-task/actions/runs/48938520473) (all three jobs green) and [CD run on `main`](https://github.com/arifulhoque7/devops-task/actions/runs/48938670407): scan, multi-arch build, push to GHCR (`ghcr.io/arifulhoque7/devops-task:1.0.1`, public), SBOM, provenance and cosign signature. The two deploy jobs show as **skipped** because `DEPLOY_ENABLED` is not set: there is no AWS account behind them (see the note in [section 2](#2-requirements-checklist)).
 
 ### 6.4 Secrets and variables
 
@@ -414,7 +418,25 @@ To look at the instance: `aws ssm start-session --target <instance_id>`, then `s
 
 The `app_image` variable is only the image for the first boot. After that the CD pipeline owns the running version; `lifecycle.ignore_changes` on `user_data` and `ami` stops an unrelated `terraform apply` from replacing the instance.
 
-Plan and apply output: `docs/evidence/terraform-plan-staging.txt` and `terraform-apply-staging.txt` (added after the AWS run; resources destroyed afterwards).
+### Offline tests
+
+No AWS account was available (see the note in [section 2](#2-requirements-checklist)), so instead of plan and apply logs the configuration is tested with `terraform test` and a mocked AWS provider ([`terraform/tests/environments.tftest.hcl`](terraform/tests/environments.tftest.hcl)). It plans staging and production and fails if: IMDSv2 is not required, the root volume is unencrypted, any inbound rule other than TCP 80 exists, outbound is wider than 443/80, the log group name or retention is wrong for the environment, the instance role can do more than write logs, the deploy role trusts anything but this repository's matching GitHub environment, or user data does not start the image with CloudWatch logging. A third run checks that an unknown environment name is rejected. I checked that the tests catch real mistakes by breaking IMDSv2 and opening port 22: both runs failed. CI runs these tests on every pull request.
+
+```bash
+terraform -chdir=terraform init -backend=false
+terraform -chdir=terraform test
+```
+
+```text
+tests/environments.tftest.hcl... in progress
+  run "staging"... pass
+  run "production"... pass
+  run "rejects_unknown_environment"... pass
+tests/environments.tftest.hcl... tearing down
+tests/environments.tftest.hcl... pass
+
+Success! 3 passed, 0 failed.
+```
 
 ---
 
