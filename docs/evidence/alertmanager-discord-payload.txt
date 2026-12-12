@@ -1,0 +1,12 @@
+# Alertmanager -> Discord routing, 2026-12-12. DISCORD_WEBHOOK_URL pointed at a local HTTP catcher
+# instead of a real Discord channel; this is the exact JSON body Alertmanager sent.
+{
+  "content": "",
+  "embeds": [
+    {
+      "title": "[FIRING:1] AppHighErrorRate critical (local)",
+      "description": "\n\nAlerts Firing:\nLabels:\n - alertname = AppHighErrorRate\n - environment = local\n - severity = critical\nAnnotations:\n - description = More than 5% of requests have failed with a 5xx status for 5 minutes.\n - summary = App 5xx error ratio is 18.93%\nSource: http://49b12eabf440:9090/graph?g0.expr=%28sum%28rate%28http_request_errors_total%7Bjob%3D%22app%22%7D%5B5m%5D%29%29+%2F+sum%28rate%28http_requests_total%7Bjob%3D%22app%22%7D%5B5m%5D%29%29%29+%3E+0.05+and+sum%28rate%28http_requests_total%7Bjob%3D%22app%22%7D%5B5m%5D%29%29+%3E+0.1&g0.tab=1\n\n\n\n",
+      "color": 10038562
+    }
+  ]
+}
