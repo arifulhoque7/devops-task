@@ -1,0 +1,10 @@
+# terraform test (Terraform 1.17.3, mocked AWS provider), 2026-12-12
+$ terraform -chdir=terraform init -backend=false && terraform -chdir=terraform test
+tests/environments.tftest.hcl... in progress
+  run "staging"... pass
+  run "production"... pass
+  run "rejects_unknown_environment"... pass
+tests/environments.tftest.hcl... tearing down
+tests/environments.tftest.hcl... pass
+
+Success! 3 passed, 0 failed.
